@@ -635,10 +635,11 @@ class FractionalHeatSolver(_TransportBase):
     with ``sigma = dt^{-beta} / Gamma(2 - beta)`` and
     ``b_k = (k+1)^{1-beta} - k^{1-beta}``.  The scheme is globally accurate of
     order ``2 - beta`` in time.  ``beta -> 1`` recovers classical Fourier
-    diffusion (backward Euler).
+    diffusion (backward Euler). Set soe_tol to a relative L1 kernel tolerance
+    for recursive sum-of-exponentials compression instead of memory_window.
     """
 
-    def __init__(self, vertices, polygons, alpha, dt, beta, memory_window=None, **kwargs):
+    def __init__(self, vertices, polygons, alpha, dt, beta, memory_window=None, soe_tol=None, **kwargs):
         super().__init__(vertices, polygons, alpha, dt, **kwargs)
         self.beta = float(beta)
         if not (0.0 < self.beta < 1.0):
@@ -652,15 +653,18 @@ class FractionalHeatSolver(_TransportBase):
                 raise ValueError("memory_window must be a positive integer or None.")
         self.memory_window = memory_window
 
-    def _l1_weights(self, n):
-        k = np.arange(n + 1, dtype=float)
-        return (k + 1.0) ** (1.0 - self.beta) - k ** (1.0 - self.beta)
+        if soe_tol is not None and (memory_window is not None or not 0 < soe_tol < 1):
+            raise ValueError("Use either soe_tol in (0, 1) or memory_window.")
+        self.soe_tol = soe_tol
 
-    def _history_lag_range(self, n):
-        """L1 history lags k = 1..kmax retained at step n (short-memory aware)."""
-        if self.memory_window is None:
-            return range(1, n + 1)
-        return range(1, min(n, self.memory_window) + 1)
+    def _memory(self, steps):
+        from .l1 import Memory
+
+        if self.soe_tol is not None:
+            return Memory(self.beta, steps, self.M, "soe", tol=self.soe_tol)
+        if self.memory_window is not None:
+            return Memory(self.beta, steps, self.M, "short", window=self.memory_window)
+        return Memory(self.beta, steps, self.M, "full")
 
     def solve(self, u0, t0, t_end):
         if self.phase_change_model is not None:
@@ -680,8 +684,9 @@ class FractionalHeatSolver(_TransportBase):
         else:
             factor = None
 
-        history = [u0.copy()]  # history[m] == u^m
-        weights = self._l1_weights(nsteps)  # b_0 .. b_nsteps
+        memory = self._memory(nsteps)
+        current = u0
+        hist_sum = np.zeros(self.M)
 
         t = float(t0)
         for n in range(nsteps):
@@ -689,10 +694,7 @@ class FractionalHeatSolver(_TransportBase):
             q_next = self._source(t_next)
             # Telescoping L1 history sum (the k=0 term carries u^{n+1}); a short
             # memory window keeps only the most recent lags.
-            hist_sum = np.zeros(self.M)
-            for k in self._history_lag_range(n):
-                hist_sum += weights[k] * (history[n + 1 - k] - history[n - k])
-            g = history[n] - hist_sum  # = u^n - sum_{k>=1} b_k (u^{n+1-k} - u^{n-k})
+            g = current - hist_sum  # = u^n - sum_{k>=1} b_k (u^{n+1-k} - u^{n-k})
             rhs = self.cell_areas * q_next + sigma * (self.cell_areas * g)
             if self.bc_type == "dirichlet":
                 bc = self._bc_values(t_next)
@@ -705,9 +707,10 @@ class FractionalHeatSolver(_TransportBase):
                     u_np1 = factor(rhs)
                 else:
                     u_np1 = spsolve((base_lhs + B).tocsr(), rhs)
-            history.append(u_np1)
+            hist_sum = memory.push(u_np1 - current)
+            current = u_np1
             t = t_next
-        return t, history[-1]
+        return t, current
 
     def _solve_phase_change(self, u0, t0, t_end):
         """Picard solve for ``c(u) D_t^beta u - div(alpha grad u) = Q``."""
@@ -717,8 +720,9 @@ class FractionalHeatSolver(_TransportBase):
             return float(t0), u0
 
         sigma = dt ** (-self.beta) / gamma(2.0 - self.beta)
-        history = [u0.copy()]
-        weights = self._l1_weights(nsteps)
+        memory = self._memory(nsteps)
+        current = u0
+        hist_sum = np.zeros(self.M)
         max_iters, tol, relaxation, anderson_depth = self._picard_options()
         self._init_solve_report()
         t = float(t0)
@@ -727,15 +731,12 @@ class FractionalHeatSolver(_TransportBase):
         for n in range(nsteps):
             t_next = t + dt
             q_next = self._source(t_next)
-            hist_sum = np.zeros(self.M)
-            for k in self._history_lag_range(n):
-                hist_sum += weights[k] * (history[n + 1 - k] - history[n - k])
-            g = history[n] - hist_sum
+            g = current - hist_sum
             rhs_base = self.cell_areas * q_next
             if self.bc_type == "dirichlet":
                 bc = self._bc_values(t_next)
                 rhs_base[bidx] = bc[bidx]
-            u_iter = history[n].copy()
+            u_iter = current.copy()
             accel = _AndersonAccelerator(anderson_depth) if anderson_depth > 0 else None
 
             converged = False
@@ -777,9 +778,10 @@ class FractionalHeatSolver(_TransportBase):
                     "Try smaller dt or larger phase_change_options['max_iters']."
                 )
 
-            history.append(u_iter)
+            hist_sum = memory.push(u_iter - current)
+            current = u_iter
             t = t_next
-        return t, history[-1]
+        return t, current
 
 
 class HyperbolicStefanSolver(HyperbolicHeatSolver):

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-Demonstrate MPFA-O (subcell FEM / condensation) vs TPFA two-point flux on a skewed polygonal mesh.
+Demonstrate MPFA (diamond flux) vs TPFA two-point flux on a skewed polygonal mesh.
 
-Uses ``sine_mode`` (u = 0 on the boundary) so the MPFA implementation (homogeneous vertex values)
-is consistent with Dirichlet cell values.
+Both schemes use the same sine mode with Dirichlet cell values.
 
 Run:
     MPLCONFIGDIR=/tmp/matplotlib .venv/bin/python mpfa_tpfa_demo.py
@@ -66,7 +65,7 @@ def main():
     axs[0, 1].collections[-1].set_clim(vmin, vmax)
 
     visualize_polygonal_mesh(v, p, u_mp, ax=axs[1, 0])
-    axs[1, 0].set_title("MPFA-O (subcell FEM / Schur)")
+    axs[1, 0].set_title("MPFA (diamond flux)")
     axs[1, 0].collections[-1].set_clim(vmin, vmax)
 
     visualize_polygonal_mesh(v, p, diff, ax=axs[1, 1], cmap="coolwarm")
@@ -76,7 +75,7 @@ def main():
         ax.set_xlabel("x")
         ax.set_ylabel("y")
 
-    fig.suptitle("Polygonal heat solver: TPFA vs MPFA-O (sine mode, same mesh & time step)", fontsize=13)
+    fig.suptitle("Polygonal heat solver: TPFA vs MPFA (sine mode, same mesh & time step)", fontsize=13)
     out = ROOT / "test_plots" / "mpfa_vs_tpfa.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()

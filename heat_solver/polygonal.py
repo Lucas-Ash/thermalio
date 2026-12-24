@@ -122,11 +122,11 @@ class PolygonalHeatSolver:
     Each step solves a sparse linear system; use ``linear_solver='bicgstab'`` or ``'cg'`` for iterative solves.
 
     ``flux_scheme='tpfa'`` (default) is the two-point flux with optional nonorthogonal correction.
-    ``flux_scheme='mpfa'`` uses an MPFA-O style subcell linear FEM (``heat_solver.mpfa``) for the
+    ``guarded_mpfa`` selects corrected TPFA on deficient or ill-conditioned fans.
+    ``flux_scheme='mpfa'`` uses a multipoint diamond flux (``heat_solver.mpfa``) for the
     diffusion block when ``bc_type='dirichlet'``. For ``bc_type`` Neumann or Robin, the solver uses
     the same two-point TPFA diffusion stencil as ``flux_scheme='tpfa'`` together with
-    ``_assemble_boundary_system``, because the condensed MPFA assembly assumes fixed vertex values on
-    the boundary trace.
+    ``_assemble_boundary_system``, which supplies the corresponding boundary fluxes.
 
     ``flux_discretization='tpfa'`` (default) uses the classical two-point transmissibility between
     cell centers, optionally with ``nonorthogonal_correction``. ``flux_discretization='reconstructed'``
@@ -179,12 +179,12 @@ class PolygonalHeatSolver:
         if self.time_scheme not in {"backward_euler", "crank_nicolson"}:
             raise ValueError("time_scheme must be 'backward_euler' or 'crank_nicolson'.")
         self.flux_scheme = str(flux_scheme).lower().strip()
-        if self.flux_scheme not in {"tpfa", "mpfa"}:
-            raise ValueError("flux_scheme must be 'tpfa' or 'mpfa'.")
+        if self.flux_scheme not in {"tpfa", "mpfa", "guarded_mpfa"}:
+            raise ValueError("flux_scheme must be 'tpfa', 'mpfa' or 'guarded_mpfa'.")
         self.flux_discretization = str(flux_discretization).lower().strip()
         if self.flux_discretization not in {"tpfa", "reconstructed"}:
             raise ValueError("flux_discretization must be 'tpfa' or 'reconstructed'.")
-        if self.flux_scheme == "mpfa" and self.flux_discretization == "reconstructed":
+        if self.flux_scheme != "tpfa" and self.flux_discretization == "reconstructed":
             raise ValueError("flux_discretization='reconstructed' is only supported with flux_scheme='tpfa'.")
         if phase_change_model is not None and not isinstance(phase_change_model, ApparentHeatCapacityModel):
             raise TypeError("phase_change_model must be an ApparentHeatCapacityModel instance or None.")
@@ -205,6 +205,11 @@ class PolygonalHeatSolver:
         self.cell_areas = self._compute_cell_areas()
         self.edge_to_cells = self._build_edge_to_cells()
         self.boundary_faces = self._build_boundary_faces()
+        self.requested_flux_scheme = self.flux_scheme
+        if self.flux_scheme == "guarded_mpfa":
+            from .mpfa import guarded_scheme
+
+            self.flux_scheme = guarded_scheme(self) if self.bc_type == "dirichlet" else "tpfa"
         self.neighbors = self._build_neighbors()
         self.is_boundary = self._detect_boundary_cells()
         self._bc_accepts_normals = self._bc_func_accepts_normals()
@@ -605,7 +610,7 @@ class PolygonalHeatSolver:
             self.A = self._apply_monotone(self.A)
             return
         mass = diags(self.cell_areas, format="csr")
-        # MPFA condensed FEM is only used with Dirichlet: Neumann/Robin need a flux closure
+        # MPFA diamond flux is only used with Dirichlet: Neumann/Robin need a flux closure
         # consistent with unprescribed boundary values; use the same TPFA two-point stencil as
         # ``flux_scheme='tpfa'`` for the diffusion block in that case.
         if self.flux_scheme == "mpfa" and self.bc_type == "dirichlet":

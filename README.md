@@ -1,5 +1,7 @@
 # Thermalio
 
+[Five numerical studies and reproducible results](docs/research/roadmap_results.md) cover sharp Stefan fronts, non-Fourier regimes, inverse modelling, MPFA stability and compressed fractional history.
+
 **Thermalio** is a Python toolkit for **2D heat (diffusion) problems** on unstructured and structured meshes. It implements several **cell- and vertex-centered finite-volume** discretizations and ships with a large **manufactured-solution verification** suite: analytical references, convergence across refinement levels, and optional **numerical regression** baselines.
 
 The core model is the transient heat equation with volumetric sources:

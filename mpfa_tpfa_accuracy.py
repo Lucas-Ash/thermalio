@@ -2,9 +2,8 @@
 """
 Plot relative L2 error vs analytical solution for TPFA vs MPFA on the same skewed polygonal meshes.
 
-Uses ``sine_mode`` (u = 0 on ∂Ω) so MPFA’s homogeneous-vertex condensation is consistent with
-Dirichlet cell values. Several mesh resolutions (nx = ny) isolate spatial accuracy; keep ``dt``
-small so time error does not dominate.
+Both schemes use the same sine mode with Dirichlet cell values. Multiple
+resolutions and a small time step help isolate the spatial error.
 
 Run:
     MPLCONFIGDIR=/tmp/matplotlib .venv/bin/python mpfa_tpfa_accuracy.py
@@ -58,7 +57,7 @@ def main():
     fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(11, 4.8))
 
     ax0.semilogy(nx_list, err_tp, "o-", lw=2, ms=7, label="TPFA (two-point + correction)")
-    ax0.semilogy(nx_list, err_mp, "s-", lw=2, ms=7, label="MPFA-O (subcell FEM / Schur)")
+    ax0.semilogy(nx_list, err_mp, "s-", lw=2, ms=7, label="MPFA (diamond flux)")
     ax0.set_xlabel(r"Mesh resolution $n_x = n_y$ (skewed polygonal mesh)")
     ax0.set_ylabel(r"Relative $L_2$ error vs analytical (sine mode)")
     ax0.set_title("Accuracy: lower curve is more accurate")

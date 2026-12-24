@@ -1412,3 +1412,99 @@ def identifiability_grid_scan(
         )
         rows.append(row)
     return rows
+
+
+def fit_calibrated_slab(
+    positions,
+    temperatures,
+    flux,
+    model,
+    sigma_T,
+    sigma_q,
+    n=64,
+    steps=120,
+    duration=0.2,
+    pulse=0.1,
+):
+    """Fit a dimensionless sharp slab from simultaneous internal T and wall flux.
+
+    Samples are evenly spaced, excluding t=0 and including duration.
+    sigma_T and sigma_q are known independent noise standard deviations.
+    The wall is +1 then -1 and the initial temperature is -0.1.
+    """
+    from scipy.optimize import least_squares
+    from .sharp import slab
+
+    positions = np.asarray(positions, float)
+    temperatures = np.asarray(temperatures, float)
+    flux = np.asarray(flux, float)
+    if (
+        flux.ndim != 1
+        or len(flux) < 2
+        or steps % len(flux)
+        or positions.ndim != 1
+        or not len(positions)
+        or temperatures.shape != (len(flux), len(positions))
+        or not all(
+            np.isfinite(a).all()
+            for a in (positions, temperatures, flux, sigma_T, sigma_q)
+        )
+        or min(sigma_T, sigma_q) <= 0
+        or min(positions) < 0.5 / n
+        or max(positions) > 1 - 0.5 / n
+    ):
+        raise ValueError("Invalid sensors, sampling schedule or noise scales")
+    candidates = {
+        "fourier": ([], [], []),
+        "wave": ([0.02], [0.001], [0.1]),
+        "memory": ([0.8], [0.5], [0.99]),
+    }
+    extra, lower, upper = candidates[model]
+    stride = steps // len(flux)
+
+    def evaluate(z):
+        # With fixed ratios temperature is invariant and q is linear in C.
+        sim = slab(
+            n=n,
+            steps=steps,
+            duration=duration,
+            pulse=pulse,
+            k=z[0],
+            L=z[1],
+            tau=z[2] if model == "wave" else 0.0,
+            beta=z[2] if model == "memory" else 1.0,
+            method="full",
+        )
+        pred = np.array(
+            [
+                np.interp(positions, sim["x"], field)
+                for field in sim["T"][stride - 1 :: stride]
+            ]
+        )
+        unit = sim["trace"][stride - 1 :: stride, 4]
+        if unit @ unit == 0:
+            raise ValueError("No wall excitation")
+        scale = (unit @ flux) / (unit @ unit)
+        residual = np.r_[
+            ((pred - temperatures) / sigma_T).ravel(), (scale * unit - flux) / sigma_q
+        ]
+        return residual, scale
+
+    result = least_squares(
+        lambda z: evaluate(z)[0],
+        [1.0, 1.0, *extra],
+        bounds=([0.3, 0.3, *lower], [3.0, 3.0, *upper]),
+        diff_step=1e-3, xtol=1e-4, ftol=1e-5,
+    )
+    residual, C = evaluate(result.x)
+    if not result.success or C <= 0:
+        raise ValueError("Unphysical scale or unsuccessful fit")
+    return dict(
+        k=C * result.x[0],
+        C=C,
+        L=C * result.x[1],
+        tau=result.x[2] if model == "wave" else 0.0,
+        beta=result.x[2] if model == "memory" else 1.0,
+        standardized_rms=float(np.sqrt(np.mean(residual**2))),
+        rank=int(np.linalg.matrix_rank(result.jac)) + 1,
+    )

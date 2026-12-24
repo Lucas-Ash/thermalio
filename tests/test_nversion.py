@@ -42,9 +42,16 @@ def test_nversion_skips_unsupported_variant():
     assert any("mpfa+reconstructed" in r for r in reasons)
 
 
-def test_nversion_records_solver_failure_as_skip():
-    # MPFA is singular on the mixed tiled mesh; the harness records it instead of
-    # crashing -- a useful robustness finding, not a fatal error.
+def test_nversion_records_solver_failure_as_skip(monkeypatch):
+    import heat_solver.nversion as nv
+    original = nv.run_nonorthogonal_tiled_polygonal_test
+
+    def fail_one(**kwargs):
+        if kwargs["flux_scheme"] == "mpfa":
+            raise RuntimeError("injected assembly failure")
+        return original(**kwargs)
+
+    monkeypatch.setattr(nv, "run_nonorthogonal_tiled_polygonal_test", fail_one)
     report = run_nversion(
         "source_driven_sine", n=24, meshes=("nonorthogonal_tiled_polygonal",), tol=3e-2,
     )
@@ -63,3 +70,12 @@ def test_nversion_square_only_three_schemes_present():
     assert "tpfa/reconstructed" in labels
     assert "mpfa/tpfa" in labels
     assert report["all_agree"]
+
+
+def test_tiled_mpfa_regression():
+    for n, tol in [(24, .03), (32, .02), (40, .01)]:
+        report = run_nversion("source_driven_sine", n=n, tol=tol,
+                              meshes=("nonorthogonal_tiled_polygonal",))
+        assert not report["skipped"]
+        assert len(report["errors_L2_rel"]) == 3
+        assert report["all_agree"] and report["accuracy_ok"]

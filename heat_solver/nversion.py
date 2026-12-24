@@ -154,8 +154,7 @@ def run_nversion(
                 )
             except Exception as exc:
                 # A scheme that fails to assemble/solve on a given mesh is itself
-                # a useful robustness finding (e.g. MPFA is singular on the mixed
-                # tiled mesh); record it rather than aborting the whole sweep.
+                # a useful robustness finding. Record it and continue the sweep.
                 skipped.append({
                     "mesh": mesh, "variant": label,
                     "reason": f"solver failed: {type(exc).__name__}: {exc}",
